@@ -1,0 +1,51 @@
+name: Android cloud build (test APK)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned Flutter SDK
+        run: |
+          git clone --depth 1 --branch 3.50.4 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Verify Android tools
+        run: |
+          java -version
+          flutter --version
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;28.2.13676358"
+      - name: Prepare same example project
+        run: |
+          if [ -f pubspec.yaml ]; then
+            echo "APP_DIR=$PWD" >> "$GITHUB_ENV"
+          else
+            flutter create --platforms=ios,android --org com.example --project-name flutter_cloud_demo demo
+            echo "APP_DIR=$PWD/demo" >> "$GITHUB_ENV"
+          fi
+      - name: Analyze and test
+        run: |
+          cd "$APP_DIR"
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Build and verify APK
+        run: |
+          cd "$APP_DIR"
+          flutter build apk --debug --target-platform android-arm64
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apk/flutter-demo.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$RUNNER_TEMP/apk/flutter-demo.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flutter-android-apk
+          path: ${{ runner.temp }}/apk/flutter-demo.apk
+          if-no-files-found: error
+          retention-days: 7
