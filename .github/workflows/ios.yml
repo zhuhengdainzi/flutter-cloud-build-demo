@@ -1,0 +1,54 @@
+name: iOS cloud build (unsigned IPA)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned Flutter SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 3.50.4 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Prepare test project or repository app
+        run: |
+          flutter --version
+          xcodebuild -version
+          if [ -f pubspec.yaml ]; then
+            echo "APP_DIR=$PWD" >> "$GITHUB_ENV"
+          else
+            flutter create --platforms=ios,android --org com.example --project-name flutter_cloud_demo demo
+            echo "APP_DIR=$PWD/demo" >> "$GITHUB_ENV"
+          fi
+      - name: Analyze and test
+        run: |
+          cd "$APP_DIR"
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Compile unsigned iOS app
+        run: |
+          cd "$APP_DIR"
+          flutter build ios --release --no-codesign
+          test -f build/ios/iphoneos/Runner.app/Info.plist
+      - name: Package IPA for later signing
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP_DIR/build/ios/iphoneos/Runner.app" "$RUNNER_TEMP/ipa/Payload/Runner.app"
+          cd "$RUNNER_TEMP/ipa"
+          ditto -c -k --keepParent Payload unsigned.ipa
+          unzip -t unsigned.ipa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-ios-ipa
+          path: ${{ runner.temp }}/ipa/unsigned.ipa
+          if-no-files-found: error
+          retention-days: 1
